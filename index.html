@@ -908,7 +908,7 @@
             </div>
             <div class="feature-item">
                 <span class="feature-icon">📡</span>
-                <div class="feature-text"><strong>500m 즉석 만남</strong><br>30분 내 근처에서 바로</div>
+                <div class="feature-text"><strong>1km 즉석 만남</strong><br>30분 내 근처에서 바로</div>
             </div>
             <div class="feature-item">
                 <span class="feature-icon">🍵</span>
@@ -1129,7 +1129,7 @@
             <div class="top-title">🔥 끌림</div>
             <div style="display:flex; gap:10px; align-items:center;">
                 <span style="font-size:0.8rem; color:var(--text-muted);" id="onlineCount">🟢 스캔 중..</span>
-                <button class="radar-btn" onclick="loadNearby(); showNotify('📡 레이더 가동 중! 반경 500m 스캔 중...')">📡</button>
+                <button class="radar-btn" onclick="loadNearby(); showNotify('📡 레이더 가동 중! 근처 약 1km 스캔 중...')">📡</button>
             </div>
         </div>
 
@@ -1287,7 +1287,7 @@
 <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
     import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
-    import { getFirestore, doc, setDoc, getDoc, collection, getDocs, addDoc, onSnapshot, orderBy, query, serverTimestamp, updateDoc, where } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+    import { getFirestore, doc, setDoc, getDoc, collection, getDocs, addDoc, onSnapshot, orderBy, query, serverTimestamp, updateDoc, where, deleteField, deleteDoc } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 
     const app = initializeApp({
         apiKey: "AIzaSyCI_TwVKDUTUxRaG6AUzX2BlIAgN1dbtkM",
@@ -1301,6 +1301,26 @@
     const auth = getAuth(app);
     const db = getFirestore(app);
     function esc(v){ return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }
+    // ===== 레이더용 공개 정보(radar) — 정확한 위치/이메일/상세 프로필은 포함하지 않음 =====
+    const CELL = 0.005; // 약 500m 칸
+    function cellOf(lat, lng) { return Math.floor(lat / CELL) + '_' + Math.floor(lng / CELL); }
+    function neighborCells(lat, lng) {
+        const a = Math.floor(lat / CELL), b = Math.floor(lng / CELL), r = [];
+        for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) r.push((a + x) + '_' + (b + y));
+        return r;
+    }
+    async function syncRadar() {
+        if (!fbUser || !fbProfile) return;
+        await setDoc(doc(db, 'radar', fbUser.uid), {
+            uid: fbUser.uid, nickname: fbProfile.nickname, gender: fbProfile.gender,
+            age: fbProfile.age || '미설정', meetStyle: fbProfile.meetStyle || '3대3',
+            personality: fbProfile.personality || [], teamId: myTeamId || fbProfile.teamId || null
+        }, { merge: true });
+    }
+    function radarTeam(tid) {
+        if (!fbUser) return;
+        setDoc(doc(db, 'radar', fbUser.uid), { uid: fbUser.uid, teamId: tid }, { merge: true }).catch(() => {});
+    }
     let fbUser = null, fbProfile = null, chatUnsub = null, activeChatId = null;
 
     // 프로필 데이터
@@ -1324,7 +1344,7 @@
                 const lng = pos.coords.longitude;
                 document.getElementById('radarStatus').textContent = '📡 위치 수신됨: ' + lat.toFixed(4) + ', ' + lng.toFixed(4);
                 if (fbUser) {
-                    updateDoc(doc(db, 'users', fbUser.uid), { lat: Math.round(lat*1000)/1000, lng: Math.round(lng*1000)/1000, lastSeen: serverTimestamp() }).catch(()=>{});
+                    setDoc(doc(db, 'radar', fbUser.uid), { uid: fbUser.uid, cell: cellOf(lat, lng), lastSeen: serverTimestamp() }, { merge: true }).catch(()=>{});
                 }
             },
             err => { document.getElementById('radarStatus').textContent = '📡 위치 권한 필요'; },
@@ -1512,6 +1532,8 @@
                     const snap = await getDoc(doc(db, 'users', user.uid));
                     if (snap.exists()) {
                         fbProfile = snap.data();
+                        syncRadar().catch(()=>{});
+                        updateDoc(doc(db, 'users', user.uid), { lat: deleteField(), lng: deleteField() }).catch(()=>{});
                         profile.nickname = fbProfile.nickname;
                         profile.myGender = fbProfile.gender;
                         profile.myAge = fbProfile.age;
@@ -1581,6 +1603,11 @@
                     wantArea: profile.wantArea || [],
                     createdAt: serverTimestamp()
                 });
+                await setDoc(doc(db, 'radar', cred.user.uid), {
+                    uid: cred.user.uid, nickname: nick, gender: profile.myGender,
+                    age: profile.myAge || '미설정', meetStyle: profile.meetStyle || '3대3',
+                    personality: profile.myPersonality || [], teamId: null
+                }).catch(()=>{});
                 showNotify('🎉 가입 완료! 환영합니다, ' + nick + '님!');
             } catch(e) {
                 btn.textContent = '🔥 가입하기'; btn.disabled = false;
@@ -1623,6 +1650,7 @@
 window.fbDeleteAccount = async function() {
             if (!confirm('정말 탈퇴하시겠습니까? 모든 데이터가 삭제됩니다.')) return;
             try {
+                await deleteDoc(doc(db, 'radar', fbUser.uid)).catch(()=>{});
                 await updateDoc(doc(db, 'users', fbUser.uid), { deleted: true });
                 const { deleteDoc: dd } = await import("https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js");
                 await dd(doc(db, 'users', fbUser.uid));
@@ -1676,6 +1704,7 @@ window.fbDeleteAccount = async function() {
                     wantPersonality: profile.wantPersonality.length ? profile.wantPersonality : (fbProfile.wantPersonality||[]),
                     wantArea: profile.wantArea.length ? profile.wantArea : (fbProfile.wantArea||[]),
                 };
+                syncRadar().catch(()=>{});
                 profile.myGender = fbProfile.gender;
                 profile.myAge = fbProfile.age;
                 profile.myHeight = fbProfile.height || 165;
@@ -1727,6 +1756,7 @@ window.fbDeleteAccount = async function() {
                 const inviteUrl = window.location.origin + '?team=' + myTeamId;
                 await updateDoc(doc(db, 'teams', myTeamId), { inviteUrl });
                 await updateDoc(doc(db, 'users', fbUser.uid), { teamId: myTeamId });
+                radarTeam(myTeamId);
                 listenMyTeam(myTeamId);
                 showNotify('🎉 팀 생성 완료!');
                 renderTeamPage();
@@ -1867,6 +1897,7 @@ async function checkTeamMatch() {
                     }];
                     await updateDoc(doc(db, 'teams', teamId), { members: newMembers });
                     await updateDoc(doc(db, 'users', fbUser.uid), { teamId: teamId });
+                    radarTeam(teamId);
                     myTeamId = teamId;
                     listenMyTeam(teamId);
                     showNotify('🎉 팀에 합류했어요!');
@@ -1887,7 +1918,7 @@ async function checkTeamMatch() {
                 });
                 const myLat = myPos.coords.latitude;
                 const myLng = myPos.coords.longitude;
-                await updateDoc(doc(db, 'users', fbUser.uid), { lat: Math.round(myLat*1000)/1000, lng: Math.round(myLng*1000)/1000, lastSeen: serverTimestamp() });
+                await setDoc(doc(db, 'radar', fbUser.uid), { uid: fbUser.uid, cell: cellOf(myLat, myLng), lastSeen: serverTimestamp() }, { merge: true });
                 
 
                 function calcDist(lat1, lng1, lat2, lng2) {
@@ -1901,7 +1932,7 @@ async function checkTeamMatch() {
                 }
 
                 const wantGender = fbProfile.gender === '남자' ? '여자' : '남자';
-                const snap = await getDocs(query(collection(db, 'users'), where('gender', '==', wantGender)));
+                const snap = await getDocs(query(collection(db, 'radar'), where('cell', 'in', neighborCells(myLat, myLng))));
                 const nearby = [];
                 snap.forEach(d => {
                     if (d.id !== fbUser.uid) {
@@ -1910,14 +1941,10 @@ async function checkTeamMatch() {
                         const lastSeen = u.lastSeen ? u.lastSeen.toDate() : null;
                         
 const cutoff = new Date(Date.now() - minutes * 60 * 1000);
-if (u.gender === targetGender && u.lat && u.lng && (!lastSeen || lastSeen > cutoff)) {
-                            const dist = calcDist(myLat, myLng, u.lat, u.lng);
-                            if (dist <= 500) {
-                                u.uid = d.id;
-                                u.pct = calcMatch(fbProfile, u);
-                                u.dist = Math.round(dist);
-                                if (u.pct >= 50) nearby.push(u);
-                            }
+if (u.nickname && u.gender === targetGender && u.cell && (!lastSeen || lastSeen > cutoff)) {
+                            u.uid = d.id;
+                            u.pct = calcMatch(fbProfile, u);
+                            if (u.pct >= 50) nearby.push(u);
                         }
                     }
                 });
@@ -1939,7 +1966,7 @@ if (u.gender === targetGender && u.lat && u.lng && (!lastSeen || lastSeen > cuto
                 if (nearby.length === 0) {
                     document.getElementById('radarCount').textContent = '0명 감지';
                     document.getElementById('onlineCount').textContent = '🔴 근처 0명';
-                    document.getElementById('matchList').innerHTML = '<div style="background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);border-radius:16px;padding:40px 20px;text-align:center;"><div style="font-size:2.5rem;margin-bottom:12px;">😔</div><div style="font-size:1rem;font-weight:700;margin-bottom:6px;">지금은 없습니다</div><div style="color:var(--text-muted);font-size:0.85rem;">반경 500m 내 매칭 상대가 없어요<br>조금 후에 다시 시도해보세요</div></div>';
+                    document.getElementById('matchList').innerHTML = '<div style="background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);border-radius:16px;padding:40px 20px;text-align:center;"><div style="font-size:2.5rem;margin-bottom:12px;">😔</div><div style="font-size:1rem;font-weight:700;margin-bottom:6px;">지금은 없습니다</div><div style="color:var(--text-muted);font-size:0.85rem;">근처 약 1km 내 매칭 상대가 없어요<br>조금 후에 다시 시도해보세요</div></div>';
                     return;
                 }
                 const emojis = ['😊','😄','🙂','😁','🥰'];
@@ -1977,7 +2004,7 @@ window.checkTeamBeforeChat = async function(partnerUid, partnerName, matchPct) {
             if (!teamSnap.exists() || (teamSnap.data().members||[]).length < 3) {
                 showNotify('⚠️ 팀원 3명이 모여야 채팅할 수 있어요!'); return;
             }
-            const partnerSnap = await getDoc(doc(db, 'users', partnerUid));
+            const partnerSnap = await getDoc(doc(db, 'radar', partnerUid));
             if (!partnerSnap.exists() || !partnerSnap.data().teamId) {
                 showNotify('⚠️ 상대방이 아직 팀을 만들지 않았어요!'); return;
             }
@@ -2133,6 +2160,7 @@ window.checkTeamBeforeChat = async function(partnerUid, partnerName, matchPct) {
         window.fixTeamId = async function() {
             if (!fbUser || !myTeamId) return;
             await updateDoc(doc(db, 'users', fbUser.uid), { teamId: myTeamId });
+            radarTeam(myTeamId);
             showNotify('✅ 팀 동기화 완료! 이제 새로고침해도 유지돼요.');
         };
         window.checkInviteLink = checkInviteLink;
