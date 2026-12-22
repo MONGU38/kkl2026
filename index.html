@@ -1296,6 +1296,7 @@
 
     const auth = getAuth(app);
     const db = getFirestore(app);
+    function esc(v){ return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }
     let fbUser = null, fbProfile = null, chatUnsub = null, activeChatId = null;
 
     // 프로필 데이터
@@ -1319,7 +1320,7 @@
                 const lng = pos.coords.longitude;
                 document.getElementById('radarStatus').textContent = '📡 위치 수신됨: ' + lat.toFixed(4) + ', ' + lng.toFixed(4);
                 if (fbUser) {
-                    updateDoc(doc(db, 'users', fbUser.uid), { lat, lng, lastSeen: serverTimestamp() }).catch(()=>{});
+                    updateDoc(doc(db, 'users', fbUser.uid), { lat: Math.round(lat*1000)/1000, lng: Math.round(lng*1000)/1000, lastSeen: serverTimestamp() }).catch(()=>{});
                 }
             },
             err => { document.getElementById('radarStatus').textContent = '📡 위치 권한 필요'; },
@@ -1465,7 +1466,7 @@
         const msgs = document.getElementById('chatMessages');
         const now = new Date();
         const time = now.getHours() + ':' + String(now.getMinutes()).padStart(2,'0');
-        msgs.innerHTML += `<div class="msg-wrap ${type}"><div class="msg ${type}">${text}</div><div class="msg-time">${time}</div></div>`;
+        msgs.innerHTML += `<div class="msg-wrap ${type}"><div class="msg ${type}">${esc(text)}</div><div class="msg-time">${time}</div></div>`;
         msgs.scrollTop = msgs.scrollHeight;
     }
 
@@ -1492,7 +1493,7 @@
             ['학력', profile.wantEdu||'미설정'],['성격', (profile.wantPersonality||[]).join(', ')||'미설정'],
             ['미팅방식', profile.meetStyle||'3대3'],
         ];
-        const render = arr => arr.map(([k,v]) => `<div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid rgba(255,255,255,0.05);font-size:0.9rem;"><span style="color:var(--text-muted)">${k}</span><span style="font-weight:600">${v}</span></div>`).join('');
+        const render = arr => arr.map(([k,v]) => `<div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid rgba(255,255,255,0.05);font-size:0.9rem;"><span style="color:var(--text-muted)">${k}</span><span style="font-weight:600">${esc(v)}</span></div>`).join('');
         document.getElementById('myProfileDisplay').innerHTML = render(items);
         document.getElementById('myWantDisplay').innerHTML = render(wantItems);
     }
@@ -1777,10 +1778,10 @@ window.fbDeleteAccount = async function() {
             let html = '';
             members.forEach((m, i) => {
                 html += `<div class="team-slot">
-                    <div class="slot-avatar filled">${emojis[i]}</div>
+                    <div class="slot-avatar filled">${emojis[i]||'🙂'}</div>
                     <div class="slot-info">
-                        <div class="slot-name">${m.nickname}${i===0?' (나)':''}</div>
-                        <div class="slot-detail">${m.age} · ${(m.personality||[]).slice(0,2).join(', ')||'성격 미설정'}</div>
+                        <div class="slot-name">${esc(m.nickname)}${i===0?' (나)':''}</div>
+                        <div class="slot-detail">${esc(m.age)} · ${esc((m.personality||[]).slice(0,2).join(', ')||'성격 미설정')}</div>
                     </div>
                     <span class="slot-status ready">준비완료</span>
                 </div>`;
@@ -1882,7 +1883,7 @@ async function checkTeamMatch() {
                 });
                 const myLat = myPos.coords.latitude;
                 const myLng = myPos.coords.longitude;
-                await updateDoc(doc(db, 'users', fbUser.uid), { lat: myLat, lng: myLng, lastSeen: serverTimestamp() });
+                await updateDoc(doc(db, 'users', fbUser.uid), { lat: Math.round(myLat*1000)/1000, lng: Math.round(myLng*1000)/1000, lastSeen: serverTimestamp() });
                 
 
                 function calcDist(lat1, lng1, lat2, lng2) {
@@ -1895,7 +1896,8 @@ async function checkTeamMatch() {
                     return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
                 }
 
-                const snap = await getDocs(collection(db, 'users'));
+                const wantGender = fbProfile.gender === '남자' ? '여자' : '남자';
+                const snap = await getDocs(query(collection(db, 'users'), where('gender', '==', wantGender)));
                 const nearby = [];
                 snap.forEach(d => {
                     if (d.id !== fbUser.uid) {
@@ -1941,17 +1943,17 @@ if (u.gender === targetGender && u.lat && u.lng && (!lastSeen || lastSeen > cuto
                     <div class="match-card ${i===0?'highlight':''}">
                         <div class="match-avatar">${emojis[i%5]}</div>
                         <div class="match-info">
-                            <div class="match-nick">${u.nickname} ${i===0?'🔥':''}</div>
+                            <div class="match-nick">${esc(u.nickname)} ${i===0?'🔥':''}</div>
                             <div class="match-tags">
-                                <span class="match-tag">${u.age||''}</span>
-                                <span class="match-tag">${u.meetStyle||'3대3'}</span>
-                                ${(u.personality||[]).slice(0,2).map(p=>`<span class="match-tag">${p}</span>`).join('')}
+                                <span class="match-tag">${esc(u.age||'')}</span>
+                                <span class="match-tag">${esc(u.meetStyle||'3대3')}</span>
+                                ${(u.personality||[]).slice(0,2).map(p=>`<span class="match-tag">${esc(p)}</span>`).join('')}
                             </div>
                         </div>
                         <div class="match-right">
                             <div class="match-pct ${u.pct>=80?'high':'mid'}">${u.pct}%</div>
                             <div class="match-dist">근처</div>
-                            <button onclick="checkTeamBeforeChat('${u.uid}','${u.nickname}','${u.pct}%')" style="margin-top:5px;background:linear-gradient(135deg,#FF5722,#FF4081);border:none;color:white;padding:5px 12px;border-radius:10px;font-size:0.8rem;cursor:pointer;font-family:'Noto Sans KR',sans-serif;">채팅</button>
+                            <button data-uid="${esc(u.uid)}" data-nick="${esc(u.nickname)}" data-pct="${u.pct}%" onclick="checkTeamBeforeChat(this.dataset.uid,this.dataset.nick,this.dataset.pct)" style="margin-top:5px;background:linear-gradient(135deg,#FF5722,#FF4081);border:none;color:white;padding:5px 12px;border-radius:10px;font-size:0.8rem;cursor:pointer;font-family:'Noto Sans KR',sans-serif;">채팅</button>
                         </div>
                     </div>`).join('');
 
@@ -2005,7 +2007,7 @@ window.checkTeamBeforeChat = async function(partnerUid, partnerName, matchPct) {
                     const m = d.data();
                     const isMine = m.uid === fbUser.uid;
                     const time = m.createdAt ? new Date(m.createdAt.toDate()).toLocaleTimeString('ko',{hour:'2-digit',minute:'2-digit'}) : '';
-                    msgs.innerHTML += `<div class="msg-wrap ${isMine?'sent':'received'}"><div class="msg ${isMine?'sent':'received'}">${m.text}</div><div class="msg-time">${time}</div></div>`;
+                    msgs.innerHTML += `<div class="msg-wrap ${isMine?'sent':'received'}"><div class="msg ${isMine?'sent':'received'}">${esc(m.text)}</div><div class="msg-time">${time}</div></div>`;
                 });
                 msgs.scrollTop = msgs.scrollHeight;
             });
